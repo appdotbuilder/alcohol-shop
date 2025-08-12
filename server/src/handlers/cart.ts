@@ -1,67 +1,206 @@
+import { db } from '../db';
+import { cartsTable, cartItemsTable, productsTable } from '../db/schema';
 import { type AddToCartInput, type UpdateCartItemInput, type Cart, type CartItem } from '../schema';
+import { eq, and, sql } from 'drizzle-orm';
 
 export async function getOrCreateCart(userId: number): Promise<Cart> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is to get existing cart for user or create new one,
-    // ensuring each user has only one active cart at a time.
-    return Promise.resolve({
-        id: 0, // Placeholder ID
-        user_id: userId,
-        created_at: new Date(),
-        updated_at: new Date()
-    } as Cart);
+  try {
+    // Check if cart already exists for user
+    const existingCarts = await db.select()
+      .from(cartsTable)
+      .where(eq(cartsTable.user_id, userId))
+      .execute();
+
+    if (existingCarts.length > 0) {
+      return existingCarts[0];
+    }
+
+    // Create new cart if none exists
+    const result = await db.insert(cartsTable)
+      .values({ user_id: userId })
+      .returning()
+      .execute();
+
+    return result[0];
+  } catch (error) {
+    console.error('Cart creation/retrieval failed:', error);
+    throw error;
+  }
 }
 
 export async function addToCart(input: AddToCartInput): Promise<CartItem> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is to add a product to user's cart,
-    // updating quantity if product already exists, validating stock availability.
-    return Promise.resolve({
-        id: 0, // Placeholder ID
-        cart_id: 1,
-        product_id: input.product_id,
-        quantity: input.quantity,
-        created_at: new Date()
-    } as CartItem);
+  try {
+    // Verify product exists and has sufficient stock
+    const products = await db.select()
+      .from(productsTable)
+      .where(and(
+        eq(productsTable.id, input.product_id),
+        eq(productsTable.is_active, true)
+      ))
+      .execute();
+
+    if (products.length === 0) {
+      throw new Error('Product not found or not active');
+    }
+
+    const product = products[0];
+    if (product.stock_quantity < input.quantity) {
+      throw new Error('Insufficient stock available');
+    }
+
+    // Get or create cart for user
+    const cart = await getOrCreateCart(input.user_id);
+
+    // Check if product already exists in cart
+    const existingItems = await db.select()
+      .from(cartItemsTable)
+      .where(and(
+        eq(cartItemsTable.cart_id, cart.id),
+        eq(cartItemsTable.product_id, input.product_id)
+      ))
+      .execute();
+
+    if (existingItems.length > 0) {
+      // Update existing cart item quantity
+      const newQuantity = existingItems[0].quantity + input.quantity;
+      
+      // Check total quantity doesn't exceed stock
+      if (newQuantity > product.stock_quantity) {
+        throw new Error('Insufficient stock available');
+      }
+
+      const result = await db.update(cartItemsTable)
+        .set({ quantity: newQuantity })
+        .where(eq(cartItemsTable.id, existingItems[0].id))
+        .returning()
+        .execute();
+
+      return result[0];
+    } else {
+      // Create new cart item
+      const result = await db.insert(cartItemsTable)
+        .values({
+          cart_id: cart.id,
+          product_id: input.product_id,
+          quantity: input.quantity
+        })
+        .returning()
+        .execute();
+
+      return result[0];
+    }
+  } catch (error) {
+    console.error('Add to cart failed:', error);
+    throw error;
+  }
 }
 
 export async function getCartItems(userId: number): Promise<CartItem[]> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is to fetch all items in user's cart
-    // with product details for the shopping cart display.
-    return Promise.resolve([]);
+  try {
+    // Get user's cart
+    const cart = await getOrCreateCart(userId);
+
+    // Fetch all cart items
+    const cartItems = await db.select()
+      .from(cartItemsTable)
+      .where(eq(cartItemsTable.cart_id, cart.id))
+      .execute();
+
+    return cartItems;
+  } catch (error) {
+    console.error('Get cart items failed:', error);
+    throw error;
+  }
 }
 
 export async function updateCartItem(input: UpdateCartItemInput): Promise<CartItem> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is to update quantity of a specific cart item,
-    // validating stock availability and removing item if quantity becomes zero.
-    return Promise.resolve({
-        id: input.cart_item_id,
-        cart_id: 1,
-        product_id: 1,
-        quantity: input.quantity,
-        created_at: new Date()
-    } as CartItem);
+  try {
+    // Get current cart item to verify it exists and get product_id
+    const existingItems = await db.select()
+      .from(cartItemsTable)
+      .where(eq(cartItemsTable.id, input.cart_item_id))
+      .execute();
+
+    if (existingItems.length === 0) {
+      throw new Error('Cart item not found');
+    }
+
+    const cartItem = existingItems[0];
+
+    // Verify product has sufficient stock
+    const products = await db.select()
+      .from(productsTable)
+      .where(eq(productsTable.id, cartItem.product_id))
+      .execute();
+
+    if (products.length === 0) {
+      throw new Error('Product not found');
+    }
+
+    const product = products[0];
+    if (product.stock_quantity < input.quantity) {
+      throw new Error('Insufficient stock available');
+    }
+
+    // Update cart item quantity
+    const result = await db.update(cartItemsTable)
+      .set({ quantity: input.quantity })
+      .where(eq(cartItemsTable.id, input.cart_item_id))
+      .returning()
+      .execute();
+
+    return result[0];
+  } catch (error) {
+    console.error('Update cart item failed:', error);
+    throw error;
+  }
 }
 
 export async function removeFromCart(cartItemId: number): Promise<void> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is to remove a specific item from the cart,
-    // typically called when user wants to delete an item completely.
-    return Promise.resolve();
+  try {
+    // Delete operation succeeds even if no rows are affected
+    await db.delete(cartItemsTable)
+      .where(eq(cartItemsTable.id, cartItemId))
+      .execute();
+  } catch (error) {
+    console.error('Remove from cart failed:', error);
+    throw error;
+  }
 }
 
 export async function clearCart(userId: number): Promise<void> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is to remove all items from user's cart,
-    // typically called after successful order creation.
-    return Promise.resolve();
+  try {
+    // Get user's cart
+    const cart = await getOrCreateCart(userId);
+
+    // Delete all items in the cart (succeeds even if no items exist)
+    await db.delete(cartItemsTable)
+      .where(eq(cartItemsTable.cart_id, cart.id))
+      .execute();
+  } catch (error) {
+    console.error('Clear cart failed:', error);
+    throw error;
+  }
 }
 
 export async function getCartTotal(userId: number): Promise<number> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is to calculate total price of all items in cart,
-    // including current product prices and quantities for checkout process.
-    return Promise.resolve(0);
+  try {
+    // Get user's cart
+    const cart = await getOrCreateCart(userId);
+
+    // Calculate total using SQL query with JOIN
+    const result = await db.select({
+      total: sql<string>`COALESCE(SUM(${cartItemsTable.quantity} * ${productsTable.price}), 0)`
+    })
+      .from(cartItemsTable)
+      .innerJoin(productsTable, eq(cartItemsTable.product_id, productsTable.id))
+      .where(eq(cartItemsTable.cart_id, cart.id))
+      .execute();
+
+    // Convert string result to number
+    return parseFloat(result[0].total);
+  } catch (error) {
+    console.error('Get cart total failed:', error);
+    throw error;
+  }
 }

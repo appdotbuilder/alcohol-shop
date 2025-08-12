@@ -1,11 +1,47 @@
+import { db } from '../db';
+import { suppliersTable, usersTable } from '../db/schema';
 import { type CreateSupplierInput, type Supplier } from '../schema';
+import { eq } from 'drizzle-orm';
 
 export async function createSupplier(input: CreateSupplierInput): Promise<Supplier> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is to create a supplier profile for a user,
-    // validate license number uniqueness, and set verification status to false.
-    return Promise.resolve({
-        id: 0, // Placeholder ID
+  try {
+    // Verify the user exists and has supplier role
+    const user = await db.select()
+      .from(usersTable)
+      .where(eq(usersTable.id, input.user_id))
+      .execute();
+
+    if (user.length === 0) {
+      throw new Error('User not found');
+    }
+
+    if (user[0].role !== 'supplier') {
+      throw new Error('User must have supplier role');
+    }
+
+    // Check if user already has a supplier profile
+    const existingSupplier = await db.select()
+      .from(suppliersTable)
+      .where(eq(suppliersTable.user_id, input.user_id))
+      .execute();
+
+    if (existingSupplier.length > 0) {
+      throw new Error('User already has a supplier profile');
+    }
+
+    // Check for unique license number
+    const existingLicense = await db.select()
+      .from(suppliersTable)
+      .where(eq(suppliersTable.license_number, input.license_number))
+      .execute();
+
+    if (existingLicense.length > 0) {
+      throw new Error('License number already exists');
+    }
+
+    // Create supplier record
+    const result = await db.insert(suppliersTable)
+      .values({
         user_id: input.user_id,
         company_name: input.company_name,
         license_number: input.license_number,
@@ -13,41 +49,72 @@ export async function createSupplier(input: CreateSupplierInput): Promise<Suppli
         city: input.city,
         state: input.state,
         zip_code: input.zip_code,
-        is_verified: false,
-        created_at: new Date(),
-        updated_at: new Date()
-    } as Supplier);
+        is_verified: false // New suppliers start unverified
+      })
+      .returning()
+      .execute();
+
+    return result[0];
+  } catch (error) {
+    console.error('Supplier creation failed:', error);
+    throw error;
+  }
 }
 
 export async function getSuppliers(): Promise<Supplier[]> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is to fetch all verified suppliers
-    // for browsing products by supplier and supplier management.
-    return Promise.resolve([]);
+  try {
+    // Fetch all verified suppliers for public browsing
+    const result = await db.select()
+      .from(suppliersTable)
+      .where(eq(suppliersTable.is_verified, true))
+      .execute();
+
+    return result;
+  } catch (error) {
+    console.error('Failed to fetch suppliers:', error);
+    throw error;
+  }
 }
 
 export async function getSupplierById(id: number): Promise<Supplier | null> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is to fetch a specific supplier by ID
-    // with their company details and verification status.
-    return Promise.resolve(null);
+  try {
+    const result = await db.select()
+      .from(suppliersTable)
+      .where(eq(suppliersTable.id, id))
+      .execute();
+
+    return result.length > 0 ? result[0] : null;
+  } catch (error) {
+    console.error('Failed to fetch supplier by ID:', error);
+    throw error;
+  }
 }
 
 export async function verifySupplier(supplierId: number): Promise<Supplier> {
-    // This is a placeholder declaration! Real code should be implemented here.
-    // The goal of this handler is to verify a supplier's license and credentials,
-    // updating their verification status to approved.
-    return Promise.resolve({
-        id: supplierId,
-        user_id: 1,
-        company_name: 'Test Company',
-        license_number: 'LIC123',
-        address: '123 Main St',
-        city: 'City',
-        state: 'State',
-        zip_code: '12345',
+  try {
+    // Check if supplier exists
+    const existingSupplier = await db.select()
+      .from(suppliersTable)
+      .where(eq(suppliersTable.id, supplierId))
+      .execute();
+
+    if (existingSupplier.length === 0) {
+      throw new Error('Supplier not found');
+    }
+
+    // Update verification status
+    const result = await db.update(suppliersTable)
+      .set({
         is_verified: true,
-        created_at: new Date(),
         updated_at: new Date()
-    } as Supplier);
+      })
+      .where(eq(suppliersTable.id, supplierId))
+      .returning()
+      .execute();
+
+    return result[0];
+  } catch (error) {
+    console.error('Supplier verification failed:', error);
+    throw error;
+  }
 }
